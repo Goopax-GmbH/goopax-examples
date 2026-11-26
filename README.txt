@@ -55,3 +55,12 @@ Then run something like this:
     ./build-all.sh -G Ninja -DCMAKE_SYSTEM_NAME=Android -DCMAKE_SYSTEM_VERSION=25 -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a -DCMAKE_POSITION_INDEPENDENT_CODE=1
 
 For the graphical SDL-based example programs, shared libraries are created. They need to be further incorporated into an android app. For a simple test, (https://github.com/specpose/goopax-template-android) may be sufficient.
+
+
+Python Example
+--------------
+The file python/gray-scott.py (in the src directory) shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax and embedded in the Python script. On the first run, the script compiles it with CMake into a small library, which is then loaded with ctypes. Only the Python standard library is needed, plus CMake and a C++ compiler as for the other examples.
+
+    python3 src/python/gray-scott.py
+
+This writes the image gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable GOOPAX_ROOT to the Goopax directory.
