@@ -24,8 +24,10 @@ Usage:
     python3 gray-scott.py --list-devices
     python3 gray-scott.py --device 1
 
-If CMake does not find Goopax, set GOOPAX_ROOT to the directory of the Goopax package
-(the directory that contains the goopax CMake configuration).
+If CMake does not find Goopax, set the environment variable goopax_DIR to the Goopax
+directory, as described in the Goopax README. If you have a licence file, put it in
+<goopax>/share/goopax/licenses/ or set GOOPAX_LICENSE_PATH, and run once with --rebuild.
+Without a licence file, the program stops after 2 minutes, which is enough for the defaults.
 """
 
 import argparse
@@ -287,25 +289,26 @@ def cache_directory():
     return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "goopax-python"
 
 
-def build_library():
+def build_library(rebuild=False):
     """Compiles the C++ part, unless an up-to-date build is already in the cache."""
     search_paths = []
-    if "GOOPAX_ROOT" in os.environ:
-        search_paths.append(os.environ["GOOPAX_ROOT"])
+    if "goopax_DIR" in os.environ:
+        search_paths.append(os.environ["goopax_DIR"])
     # Location of the Goopax package, if this file is in goopax-x.y.z/examples/src/python
     parents = Path(__file__).resolve().parents
     if len(parents) > 3:
         search_paths.append(str(parents[3]))
 
     key = hashlib.sha256(
-        (CPP_SOURCE + CMAKE_SOURCE + platform.platform() + ";".join(search_paths)).encode()
+        (CPP_SOURCE + CMAKE_SOURCE + platform.platform() + ";".join(search_paths)
+         + os.environ.get("GOOPAX_LICENSE_PATH", "")).encode()
     ).hexdigest()[:16]
     build_dir = cache_directory() / ("gray-scott-" + key)
     library = build_dir / "build" / "lib" / ("gray_scott" + library_suffix())
-    if library.exists():
+    if library.exists() and not rebuild:
         return library
 
-    print("Compiling the Goopax kernel library (only on the first run)...")
+    print("Compiling the Goopax kernel library. The result is cached for later runs.")
     build_dir.mkdir(parents=True, exist_ok=True)
     (build_dir / "gray_scott.cpp").write_text(CPP_SOURCE)
     (build_dir / "CMakeLists.txt").write_text(CMAKE_SOURCE)
@@ -323,7 +326,7 @@ def build_library():
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode != 0:
             print(result.stdout)
-            sys.exit("Build failed. If Goopax was not found, set GOOPAX_ROOT to the Goopax directory.")
+            sys.exit("Build failed. If Goopax was not found, set goopax_DIR to the Goopax directory.")
     if not library.exists():
         sys.exit("Build succeeded, but " + str(library) + " was not created.")
     return library
@@ -485,9 +488,10 @@ def main():
     parser.add_argument("--list-devices", action="store_true", help="list the available devices and exit")
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
     parser.add_argument("--output", default="gray-scott.png", help="output file (default gray-scott.png)")
+    parser.add_argument("--rebuild", action="store_true", help="compile the C++ part again, e.g. after adding a licence")
     args = parser.parse_args()
 
-    lib = load_library(build_library())
+    lib = load_library(build_library(args.rebuild))
 
     if args.list_devices:
         count = lib.gs_device_count()

@@ -63,4 +63,4 @@ The file python/gray-scott.py (in the src directory) shows how to use Goopax fro
 
     python3 src/python/gray-scott.py
 
-This writes the image gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable GOOPAX_ROOT to the Goopax directory.
+This writes the image gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable goopax_DIR to the Goopax directory. After adding a licence file, run it once with --rebuild.
