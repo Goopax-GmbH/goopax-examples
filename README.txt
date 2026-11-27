@@ -66,6 +66,6 @@ Building the examples puts the library (gray-scott.so, or gray-scott.dll on Wind
     cd build
     python3 gray-scott.py
 
-This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. The script loads the library from its own directory; another path can be given with --library.
+This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options.
 
 The window needs tkinter with Tk 8.6 or newer. On some Linux systems, tkinter is a separate package (e.g. python3-tk). On macOS, the system Python (/usr/bin/python3) uses the outdated system Tk 8.5, which only shows a black window. Use Python from python.org, or from Homebrew together with python-tk (brew install python python-tk).

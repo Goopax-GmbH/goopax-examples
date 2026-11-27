@@ -53,15 +53,16 @@ from pathlib import Path
 # Loading the C++ part (gray-scott.cpp)
 # ----------------------------------------------------------------------------------------------
 
-# Building the examples puts the library and a copy of this script into the build directory.
-DEFAULT_LIBRARY = Path(__file__).resolve().parent / ("gray-scott.dll" if sys.platform == "win32" else "gray-scott.so")
+def load_library():
+    """Loads the shared library and declares the C function signatures for ctypes.
 
-
-def load_library(path):
-    """Loads the shared library and declares the C function signatures for ctypes."""
+    Building the examples puts the library and a copy of this script into the build directory,
+    so the library is in the same directory as this script.
+    """
+    path = Path(__file__).resolve().parent / ("gray-scott.dll" if sys.platform == "win32" else "gray-scott.so")
     if not path.exists():
         sys.exit("Library " + str(path) + " not found. Build the examples first "
-                 "(./build-all.sh) and run build/gray-scott.py, or use --library.")
+                 "(./build-all.sh) and run build/gray-scott.py.")
     if sys.platform == "win32":
         os.add_dll_directory(str(path.parent))
     lib = ctypes.CDLL(str(path))
@@ -331,8 +332,6 @@ def main():
     parser.add_argument("--device", type=int, default=-1, help="device number (default: best device)")
     parser.add_argument("--list-devices", action="store_true", help="list the available devices and exit")
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
-    parser.add_argument("--library", default=DEFAULT_LIBRARY, type=Path,
-                        help="path of the gray-scott library (default: " + DEFAULT_LIBRARY.name + " next to this script)")
     args = parser.parse_args()
     if args.scale <= 0:
         args.scale = 2 if args.size <= 384 else 1
@@ -357,7 +356,7 @@ def main():
             sys.exit("Cannot open a window (" + str(e) + "). Use --png to write an image file instead.")
         root.title("Gray-Scott")
 
-    lib = load_library(args.library.resolve())
+    lib = load_library()
 
     if args.list_devices:
         count = lib.gs_device_count()
