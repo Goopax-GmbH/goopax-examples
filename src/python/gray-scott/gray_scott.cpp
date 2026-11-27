@@ -49,6 +49,13 @@ struct gray_scott
                 float kill)>
         step;
 
+    // Sets a round spot of the reaction product, e.g. where the user clicks.
+    kernel<void(buffer<float>& u, buffer<float>& v, unsigned int cx, unsigned int cy, unsigned int r)> seed;
+
+    // Converts V into one byte per cell for display, so that Python only needs to look up colours.
+    buffer<uint8_t> image;
+    kernel<void(const buffer<float>& v, buffer<uint8_t>& image, float scale)> make_image;
+
     gray_scott(goopax_device device_, unsigned int width_, unsigned int height_)
         : device(device_)
         , width(width_)
@@ -57,6 +64,7 @@ struct gray_scott
         , v(device, width_ * height_)
         , u_new(device, width_ * height_)
         , v_new(device, width_ * height_)
+        , image(device, width_ * height_)
     {
         // The grid size is a compile-time constant of the kernel.
         const unsigned int W = width;
@@ -100,6 +108,29 @@ struct gray_scott
                                            v_new[k] = vv + diff_v * laplace(v) + reaction - (feed + kill) * vv;
                                        });
                     });
+
+        seed.assign(device,
+                    [W, H](resource<float>& u, resource<float>& v, gpu_uint cx, gpu_uint cy, gpu_uint r) {
+                        gpu_for_global(0, W * H, [&](gpu_uint k) {
+                            // Distance to the centre, with periodic boundaries.
+                            gpu_uint dx = (k % W + W - cx) % W;
+                            gpu_uint dy = (k / W + H - cy) % H;
+                            dx = min(dx, W - dx);
+                            dy = min(dy, H - dy);
+                            gpu_if(dx * dx + dy * dy <= r * r)
+                            {
+                                u[k] = 0.5f;
+                                v[k] = 0.25f;
+                            }
+                        });
+                    });
+
+        make_image.assign(device, [W, H](const resource<float>& v, resource<uint8_t>& image, gpu_float scale) {
+            gpu_for_global(0, W * H, [&](gpu_uint k) {
+                gpu_float x = clamp(v[k] * scale, 0.f, 255.f);
+                image[k] = static_cast<gpu_uint8>(static_cast<gpu_uint>(x));
+            });
+        });
     }
 
     void run(unsigned int steps, float diff_u, float diff_v, float feed, float kill)
@@ -192,6 +223,24 @@ EXPORT int gs_get_state(void* sim, float* u, float* v)
         auto& s = *static_cast<gray_scott*>(sim);
         s.u.copy_to_host(u);
         s.v.copy_to_host(v);
+    });
+}
+
+EXPORT int gs_seed(void* sim, unsigned int x, unsigned int y, unsigned int radius)
+{
+    return guarded([&]() {
+        auto& s = *static_cast<gray_scott*>(sim);
+        s.seed(s.u, s.v, x, y, radius);
+    });
+}
+
+// Writes width * height bytes, min(255, V * scale) for each cell.
+EXPORT int gs_get_image(void* sim, uint8_t* pixels, float scale)
+{
+    return guarded([&]() {
+        auto& s = *static_cast<gray_scott*>(sim);
+        s.make_image(s.v, s.image, scale);
+        s.image.copy_to_host(pixels);
     });
 }
 

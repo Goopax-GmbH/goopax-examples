@@ -18,15 +18,27 @@ The library is taken from the first of these places:
 The Gray-Scott model describes two chemicals U and V that diffuse and react (U + 2V -> 3V).
 Depending on the feed rate F and the kill rate k, it forms coral-like growth, dividing cells,
 labyrinths or patterns of holes. This program simulates four such parameter sets side by side
-and writes the result to a PNG file.
+and shows it live in a window. With --png, it instead simulates all four parameter sets and
+writes an overview image to a PNG file.
 
-Requirements: Python 3.8 or newer, CMake, a C++ compiler and Goopax.
+Requirements: Python 3.8 or newer with tkinter, CMake, a C++ compiler and Goopax. tkinter is
+part of Python on Windows and macOS; on some Linux systems it is a separate package, for
+example python3-tk. It is not needed with --png.
 
 Usage:
-    python3 gray-scott.py                   # writes gray-scott.png
-    python3 gray-scott.py --steps 20000 --size 512 --output big.png
+    python3 gray-scott.py                   # live view in a window
+    python3 gray-scott.py --size 512 --scale 1 --presets labyrinth
+    python3 gray-scott.py --png             # writes gray-scott.png
+    python3 gray-scott.py --png big.png --steps 20000 --size 512
     python3 gray-scott.py --list-devices
     python3 gray-scott.py --device 1
+
+Controls in the live view:
+    mouse click / drag   add new spots
+    1 ... 4              restart with another parameter set (coral, mitosis, labyrinth, holes)
+    r                    restart with random spots
+    space                pause / continue
+    q, Escape            quit
 
 If CMake does not find Goopax, set the environment variable goopax_DIR to the Goopax
 directory, as described in the Goopax README. If you have a licence file, put it in
@@ -132,6 +144,8 @@ def load_library(path):
         "gs_set_state": (ctypes.c_int, [ctypes.c_void_p, f32_ptr, f32_ptr]),
         "gs_get_state": (ctypes.c_int, [ctypes.c_void_p, f32_ptr, f32_ptr]),
         "gs_run": (ctypes.c_int, [ctypes.c_void_p, ctypes.c_uint, f32, f32, f32, f32]),
+        "gs_seed": (ctypes.c_int, [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]),
+        "gs_get_image": (ctypes.c_int, [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), f32]),
     }
     for name, (restype, argtypes) in signatures.items():
         func = getattr(lib, name)
@@ -179,6 +193,14 @@ class Simulation:
 
     def run(self, steps, diff_u, diff_v, feed, kill):
         self.check(self.lib.gs_run(self.handle, steps, diff_u, diff_v, feed, kill))
+
+    def seed(self, x, y, radius):
+        self.check(self.lib.gs_seed(self.handle, x, y, radius))
+
+    def get_image(self, pixels, scale):
+        """Fills the bytearray pixels with min(255, V * scale) for every cell."""
+        buf = (ctypes.c_uint8 * len(pixels)).from_buffer(pixels)
+        self.check(self.lib.gs_get_image(self.handle, buf, scale))
 
     def close(self):
         if self.handle:
@@ -261,19 +283,140 @@ def tile_images(tiles, size, columns, gap=4):
             image[start:start + 3 * size] = tile[3 * y * size:3 * (y + 1) * size]
     return width, height, bytes(image)
 
+class LiveView:
+    """Shows one simulation in a tkinter window and updates it continuously."""
+
+    def __init__(self, root, lib, args, names, palette):
+        import tkinter
+
+        self.root = root
+        self.names = names
+        self.size = args.size
+        self.scale = args.scale
+        self.frame_steps = args.frame_steps
+        self.rng = random.Random(args.seed)
+        self.sim = Simulation(lib, args.device, self.size, self.size)
+        self.device = self.sim.device_name()
+        self.preset = 0
+        self.paused = False
+        self.step_count = 0
+        self.seconds = 0.0  # time spent in the simulation since the last title update
+        self.steps = 0  # time steps since the last title update
+        self.rate = 0.0  # million cell updates per second
+        self.last_title = 0.0
+
+        # One translation table per colour channel: byte value -> red, green or blue.
+        self.tables = [bytes(colour[c] for colour in palette) for c in range(3)]
+        n = self.size * self.size
+        self.pixels = bytearray(n)
+        self.rgb = bytearray(3 * n)
+        self.ppm_header = b"P6 %d %d 255\n" % (self.size, self.size)
+
+        self.frame_image = tkinter.PhotoImage(width=self.size, height=self.size)
+        self.view = tkinter.PhotoImage(width=self.size * self.scale, height=self.size * self.scale)
+        label = tkinter.Label(root, image=self.view, borderwidth=0, cursor="crosshair")
+        label.pack()
+        keys = "  ".join("%d: %s" % (i + 1, name) for i, name in enumerate(names[:9]))
+        tkinter.Label(root, text=keys + "    click: add spots   r: restart   space: pause   q: quit").pack()
+
+        label.bind("<Button-1>", self.on_click)
+        label.bind("<B1-Motion>", self.on_click)
+        root.bind("<Key>", self.on_key)
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+
+        self.restart()
+        root.after(0, self.frame)
+
+    def restart(self):
+        self.sim.set_state(*initial_state(self.size, self.size, self.rng))
+        self.step_count = 0
+
+    def on_click(self, event):
+        x = min(self.size - 1, max(0, event.x // self.scale))
+        y = min(self.size - 1, max(0, event.y // self.scale))
+        self.sim.seed(x, y, max(3, self.size // 40))
+
+    def on_key(self, event):
+        if event.char in ("q", "\x1b"):
+            self.quit()
+        elif event.char == " ":
+            self.paused = not self.paused
+        elif event.char == "r":
+            self.restart()
+        elif event.char.isdigit() and 1 <= int(event.char) <= len(self.names):
+            self.preset = int(event.char) - 1
+            self.restart()
+
+    def frame(self):
+        frame_start = time.perf_counter()
+        if not self.paused:
+            feed, kill = PRESETS[self.names[self.preset]]
+            start = time.perf_counter()
+            self.sim.run(self.frame_steps, 1.0, 0.5, feed, kill)
+            self.seconds += time.perf_counter() - start
+            self.steps += self.frame_steps
+            self.step_count += self.frame_steps
+
+        # Goopax converts V into bytes, Python looks up the colours and builds a PPM image.
+        self.sim.get_image(self.pixels, 640.0)
+        for c in range(3):
+            self.rgb[c::3] = self.pixels.translate(self.tables[c])
+        self.frame_image.configure(data=self.ppm_header + bytes(self.rgb), format="PPM")
+        self.view.tk.call(self.view, "copy", self.frame_image, "-zoom", self.scale, self.scale)
+
+        now = time.perf_counter()
+        if now - self.last_title > 0.5:
+            self.last_title = now
+            name = self.names[self.preset]
+            if self.seconds > 0:
+                self.rate = self.size * self.size * self.steps / self.seconds / 1e6
+            self.steps = 0
+            self.seconds = 0.0
+            self.root.title(
+                "Gray-Scott: %s (F=%.4f, k=%.4f)  step %d  %.0f million cell updates/s  %s%s"
+                % (name, *PRESETS[name], self.step_count, self.rate, self.device, "  [paused]" if self.paused else "")
+            )
+        # Aim for at most 60 frames per second, so that the speed is similar on all devices.
+        elapsed_ms = int((time.perf_counter() - frame_start) * 1000)
+        self.root.after(max(1, 16 - elapsed_ms), self.frame)
+
+    def quit(self):
+        self.sim.close()
+        self.root.destroy()
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--png", nargs="?", const="gray-scott.png", metavar="FILE",
+                        help="write an overview of all parameter sets to a PNG file instead of the live view "
+                             "(default file name gray-scott.png)")
     parser.add_argument("--size", type=int, default=256, help="grid size per simulation (default 256)")
-    parser.add_argument("--steps", type=int, default=10000, help="number of time steps (default 10000)")
+    parser.add_argument("--steps", type=int, default=10000, help="with --png: number of time steps (default 10000)")
+    parser.add_argument("--frame-steps", type=int, default=20, help="live view: time steps per frame (default 20)")
+    parser.add_argument("--scale", type=int, default=0, help="live view: zoom factor (default 2, or 1 for large grids)")
     parser.add_argument("--presets", default=",".join(PRESETS), help="comma-separated list of: " + ", ".join(PRESETS))
     parser.add_argument("--device", type=int, default=-1, help="device number (default: best device)")
     parser.add_argument("--list-devices", action="store_true", help="list the available devices and exit")
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
-    parser.add_argument("--output", default="gray-scott.png", help="output file (default gray-scott.png)")
     parser.add_argument("--rebuild", action="store_true", help="compile the C++ part again, e.g. after adding a licence")
     parser.add_argument("--library", help="use this gray_scott library instead of searching or building it")
     args = parser.parse_args()
+    if args.scale <= 0:
+        args.scale = 2 if args.size <= 384 else 1
+
+    root = None
+    if args.png is None and not args.list_devices:
+        # Open the window first, so that a missing tkinter or display is reported immediately.
+        try:
+            import tkinter
+        except ImportError:
+            sys.exit("tkinter is not available. Install it (e.g. 'sudo apt install python3-tk'), "
+                     "or use --png to write an image file instead.")
+        try:
+            root = tkinter.Tk()
+        except tkinter.TclError as e:
+            sys.exit("Cannot open a window (" + str(e) + "). Use --png to write an image file instead.")
+        root.title("Gray-Scott: compiling...")
 
     lib = load_library(find_library(args))
 
@@ -291,6 +434,12 @@ def main():
             sys.exit("Unknown preset '" + name + "'. Choose from: " + ", ".join(PRESETS))
 
     palette = make_palette()
+
+    if root is not None:
+        LiveView(root, lib, args, names, palette)
+        root.mainloop()
+        return
+
     rng = random.Random(args.seed)
     size = args.size
     tiles = []
@@ -314,8 +463,8 @@ def main():
 
     columns = 2 if len(tiles) == 4 else len(tiles)
     width, height, image = tile_images(tiles, size, columns)
-    write_png(args.output, width, height, image)
-    print("Wrote", args.output)
+    write_png(args.png, width, height, image)
+    print("Wrote", args.png)
 
 
 if __name__ == "__main__":

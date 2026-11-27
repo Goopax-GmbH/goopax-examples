@@ -59,10 +59,10 @@ For the graphical SDL-based example programs, shared libraries are created. They
 
 Python Example
 --------------
-The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray_scott.cpp) and compiled into a small shared library (CMakeLists.txt). The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the image output. Only the Python standard library is needed.
+The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray_scott.cpp) and compiled into a small shared library (CMakeLists.txt). The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the display. Only the Python standard library is needed, including tkinter for the window (on some Linux systems a separate package, e.g. python3-tk).
 
 The library is built together with the other examples. If it has not been built, the script builds it itself with CMake on the first run and caches it. Run
 
     python3 src/python/gray-scott/gray-scott.py
 
-This writes the image gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable goopax_DIR to the Goopax directory. After adding a licence file, run it once with --rebuild.
+This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable goopax_DIR to the Goopax directory. After adding a licence file, run it once with --rebuild.
