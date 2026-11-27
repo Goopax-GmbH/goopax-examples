@@ -59,10 +59,12 @@ For the graphical SDL-based example programs, shared libraries are created. They
 
 Python Example
 --------------
-The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray_scott.cpp) and compiled into a small shared library (CMakeLists.txt). The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the display. Only the Python standard library is needed, including tkinter for the window (on some Linux systems a separate package, e.g. python3-tk).
+The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray-scott.cpp) and compiled into a small shared library together with the other examples. The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the display. Only the Python standard library is needed, including tkinter for the window.
 
-The library is built together with the other examples. If it has not been built, the script builds it itself with CMake on the first run and caches it. Run
+After building the examples, run
 
     python3 src/python/gray-scott/gray-scott.py
 
-This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. If Goopax is not found, set the environment variable goopax_DIR to the Goopax directory. After adding a licence file, run it once with --rebuild.
+This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. If the library is somewhere else than in build/python/gray-scott/, give its path with --library.
+
+The window needs tkinter with Tk 8.6 or newer. On some Linux systems, tkinter is a separate package (e.g. python3-tk). On macOS, the system Python (/usr/bin/python3) uses the outdated system Tk 8.5, which only shows a black window. Use Python from python.org, or from Homebrew together with python-tk (brew install python python-tk).

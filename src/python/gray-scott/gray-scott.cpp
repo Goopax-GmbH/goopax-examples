@@ -1,5 +1,5 @@
 /**
-   \example python/gray-scott/gray_scott.cpp
+   \example python/gray-scott/gray-scott.cpp
    Gray-Scott reaction-diffusion kernel for the Python example gray-scott.py.
 
    This file is compiled into a shared library with a small C interface, which the Python

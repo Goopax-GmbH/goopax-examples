@@ -3,29 +3,23 @@
 Gray-Scott reaction-diffusion: Python drives, Goopax computes.
 
 There is no Python frontend for Goopax. This example shows how to combine the two anyway:
-the GPU kernel is written in C++ with Goopax (gray_scott.cpp), and everything around it
-(parameters, initial conditions, the time loop, colouring and image output) is written in Python.
+the GPU kernel is written in C++ with Goopax (gray-scott.cpp), and everything around it
+(parameters, initial conditions, the time loop and the display) is written in Python.
 
-gray_scott.cpp is compiled into a small shared library with a C interface. Python loads it with
-ctypes, which is part of the Python standard library. No other Python packages are needed.
-
-The library is taken from the first of these places:
-1. the file given with --library,
-2. the normal examples build (build/python/gray-scott/ in the examples directory), if it is
-   up to date with the source files,
-3. otherwise, this script builds it itself with CMake from this directory, and caches it.
+gray-scott.cpp is compiled into a small shared library together with the other example
+programs. Python loads it with ctypes, which is part of the Python standard library.
+No other Python packages are needed.
 
 The Gray-Scott model describes two chemicals U and V that diffuse and react (U + 2V -> 3V).
 Depending on the feed rate F and the kill rate k, it forms coral-like growth, dividing cells,
-labyrinths or patterns of holes. This program simulates four such parameter sets side by side
-and shows it live in a window. With --png, it instead simulates all four parameter sets and
-writes an overview image to a PNG file.
+labyrinths or patterns of holes. The program shows the simulation live in a window. With
+--png, it instead simulates all four parameter sets and writes an overview to a PNG file.
 
-Requirements: Python 3.8 or newer with tkinter, CMake, a C++ compiler and Goopax. tkinter is
-part of Python on Windows and macOS; on some Linux systems it is a separate package, for
-example python3-tk. It is not needed with --png.
+Requirements: Python 3.8 or newer with tkinter (Tk 8.6). tkinter is part of the Python
+installers from python.org. On some Linux systems it is a separate package, for example
+python3-tk. With Homebrew on macOS, install python-tk. It is not needed with --png.
 
-Usage:
+Usage (after building the examples):
     python3 gray-scott.py                   # live view in a window
     python3 gray-scott.py --size 512 --scale 1 --presets labyrinth
     python3 gray-scott.py --png             # writes gray-scott.png
@@ -39,96 +33,33 @@ Controls in the live view:
     r                    restart with random spots
     space                pause / continue
     q, Escape            quit
-
-If CMake does not find Goopax, set the environment variable goopax_DIR to the Goopax
-directory, as described in the Goopax README. If you have a licence file, put it in
-<goopax>/share/goopax/licenses/ or set GOOPAX_LICENSE_PATH, and run once with --rebuild.
-Without a licence file, the program stops after 2 minutes, which is enough for the defaults.
 """
 
 import argparse
 import array
 import ctypes
-import hashlib
 import os
-import platform
 import random
 import struct
-import subprocess
 import sys
 import time
 import zlib
 from pathlib import Path
 
 # ----------------------------------------------------------------------------------------------
-# Building and loading the C++ part (gray_scott.cpp)
+# Loading the C++ part (gray-scott.cpp)
 # ----------------------------------------------------------------------------------------------
 
-SOURCE_DIR = Path(__file__).resolve().parent
-SOURCE_FILES = ["gray_scott.cpp", "CMakeLists.txt"]
-LIBRARY_NAME = "gray_scott" + (".dll" if sys.platform == "win32" else ".so")
-
-
-def cache_directory():
-    if "GOOPAX_PYTHON_CACHE" in os.environ:
-        return Path(os.environ["GOOPAX_PYTHON_CACHE"])
-    if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "goopax-python"
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "goopax-python"
-
-
-def examples_build_library():
-    """Returns the library from the normal examples build, if it exists and is up to date."""
-    library = SOURCE_DIR.parents[2] / "build" / "python" / "gray-scott" / LIBRARY_NAME
-    if not library.exists():
-        return None
-    newest_source = max((SOURCE_DIR / f).stat().st_mtime for f in SOURCE_FILES)
-    if library.stat().st_mtime < newest_source:
-        print("Ignoring " + str(library) + ", because it is older than the source files.")
-        return None
-    return library
-
-
-def build_library(rebuild=False):
-    """Builds the library with CMake, unless an up-to-date build is already in the cache."""
-    # The cache key covers everything that affects the result.
-    key = hashlib.sha256()
-    for f in SOURCE_FILES:
-        key.update((SOURCE_DIR / f).read_bytes())
-    for value in (platform.platform(), os.environ.get("goopax_DIR", ""), os.environ.get("GOOPAX_LICENSE_PATH", "")):
-        key.update(value.encode() + b"\0")
-    build_dir = cache_directory() / ("gray-scott-" + key.hexdigest()[:16])
-    library = build_dir / LIBRARY_NAME
-    if library.exists() and not rebuild:
-        return library
-
-    print("Compiling the Goopax kernel library. The result is cached for later runs.")
-    commands = [
-        ["cmake", "-S", str(SOURCE_DIR), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Release"],
-        ["cmake", "--build", str(build_dir), "--config", "Release"],
-    ]
-    for command in commands:
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode != 0:
-            print(result.stdout)
-            sys.exit("Build failed. If Goopax was not found, set goopax_DIR to the Goopax directory.")
-    if not library.exists():
-        sys.exit("Build succeeded, but " + str(library) + " was not created.")
-    return library
-
-
-def find_library(args):
-    if args.library:
-        return Path(args.library).resolve()
-    if not args.rebuild:
-        library = examples_build_library()
-        if library:
-            return library
-    return build_library(args.rebuild)
+# Where the examples build (./build-all.sh, or cmake -B build src) puts the library.
+DEFAULT_LIBRARY = (Path(__file__).resolve().parents[3] / "build" / "python" / "gray-scott"
+                   / ("gray-scott.dll" if sys.platform == "win32" else "gray-scott.so"))
 
 
 def load_library(path):
     """Loads the shared library and declares the C function signatures for ctypes."""
+    if not path.exists():
+        sys.exit("Library " + str(path) + " not found. Build the examples first "
+                 "(./build-all.sh or 'cmake -B build src && cmake --build build'), or use --library.")
     if sys.platform == "win32":
         os.add_dll_directory(str(path.parent))
     lib = ctypes.CDLL(str(path))
@@ -398,8 +329,8 @@ def main():
     parser.add_argument("--device", type=int, default=-1, help="device number (default: best device)")
     parser.add_argument("--list-devices", action="store_true", help="list the available devices and exit")
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
-    parser.add_argument("--rebuild", action="store_true", help="compile the C++ part again, e.g. after adding a licence")
-    parser.add_argument("--library", help="use this gray_scott library instead of searching or building it")
+    parser.add_argument("--library", default=str(DEFAULT_LIBRARY), help="path of the gray-scott library "
+                        "(default: " + str(DEFAULT_LIBRARY) + ")")
     args = parser.parse_args()
     if args.scale <= 0:
         args.scale = 2 if args.size <= 384 else 1
@@ -407,18 +338,24 @@ def main():
     root = None
     if args.png is None and not args.list_devices:
         # Open the window first, so that a missing tkinter or display is reported immediately.
+        os.environ["TK_SILENCE_DEPRECATION"] = "1"  # we print our own hint below
         try:
             import tkinter
         except ImportError:
             sys.exit("tkinter is not available. Install it (e.g. 'sudo apt install python3-tk'), "
                      "or use --png to write an image file instead.")
+        if tkinter.TkVersion < 8.6:
+            # The Tk 8.5 that comes with macOS (used by /usr/bin/python3) only shows black windows.
+            sys.exit("This Python uses Tk %s, which is too old (on macOS, the system Tk only shows a black "
+                     "window). Use Python from python.org or Homebrew (brew install python-tk), "
+                     "or use --png to write an image file instead." % tkinter.TkVersion)
         try:
             root = tkinter.Tk()
         except tkinter.TclError as e:
             sys.exit("Cannot open a window (" + str(e) + "). Use --png to write an image file instead.")
-        root.title("Gray-Scott: compiling...")
+        root.title("Gray-Scott")
 
-    lib = load_library(find_library(args))
+    lib = load_library(Path(args.library).resolve())
 
     if args.list_devices:
         count = lib.gs_device_count()
