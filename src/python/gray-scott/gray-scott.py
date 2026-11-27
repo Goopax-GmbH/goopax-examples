@@ -19,7 +19,10 @@ Requirements: Python 3.8 or newer with tkinter (Tk 8.6). tkinter is part of the 
 installers from python.org. On some Linux systems it is a separate package, for example
 python3-tk. With Homebrew on macOS, install python-tk. It is not needed with --png.
 
-Usage (after building the examples):
+Building the examples (./build-all.sh) puts the library gray-scott.so (gray-scott.dll on Windows)
+and a copy of this script into the build directory, next to the other example programs.
+
+Usage, in the build directory:
     python3 gray-scott.py                   # live view in a window
     python3 gray-scott.py --size 512 --scale 1 --presets labyrinth
     python3 gray-scott.py --png             # writes gray-scott.png
@@ -50,16 +53,15 @@ from pathlib import Path
 # Loading the C++ part (gray-scott.cpp)
 # ----------------------------------------------------------------------------------------------
 
-# Where the examples build (./build-all.sh, or cmake -B build src) puts the library.
-DEFAULT_LIBRARY = (Path(__file__).resolve().parents[3] / "build" / "python" / "gray-scott"
-                   / ("gray-scott.dll" if sys.platform == "win32" else "gray-scott.so"))
+# Building the examples puts the library and a copy of this script into the build directory.
+DEFAULT_LIBRARY = Path(__file__).resolve().parent / ("gray-scott.dll" if sys.platform == "win32" else "gray-scott.so")
 
 
 def load_library(path):
     """Loads the shared library and declares the C function signatures for ctypes."""
     if not path.exists():
         sys.exit("Library " + str(path) + " not found. Build the examples first "
-                 "(./build-all.sh or 'cmake -B build src && cmake --build build'), or use --library.")
+                 "(./build-all.sh) and run build/gray-scott.py, or use --library.")
     if sys.platform == "win32":
         os.add_dll_directory(str(path.parent))
     lib = ctypes.CDLL(str(path))
@@ -329,8 +331,8 @@ def main():
     parser.add_argument("--device", type=int, default=-1, help="device number (default: best device)")
     parser.add_argument("--list-devices", action="store_true", help="list the available devices and exit")
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
-    parser.add_argument("--library", default=str(DEFAULT_LIBRARY), help="path of the gray-scott library "
-                        "(default: " + str(DEFAULT_LIBRARY) + ")")
+    parser.add_argument("--library", default=DEFAULT_LIBRARY, type=Path,
+                        help="path of the gray-scott library (default: " + DEFAULT_LIBRARY.name + " next to this script)")
     args = parser.parse_args()
     if args.scale <= 0:
         args.scale = 2 if args.size <= 384 else 1
@@ -355,7 +357,7 @@ def main():
             sys.exit("Cannot open a window (" + str(e) + "). Use --png to write an image file instead.")
         root.title("Gray-Scott")
 
-    lib = load_library(Path(args.library).resolve())
+    lib = load_library(args.library.resolve())
 
     if args.list_devices:
         count = lib.gs_device_count()

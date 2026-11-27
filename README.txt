@@ -59,12 +59,13 @@ For the graphical SDL-based example programs, shared libraries are created. They
 
 Python Example
 --------------
-The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray-scott.cpp) and compiled into a small shared library together with the other examples. The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the display. Only the Python standard library is needed, including tkinter for the window.
+The directory src/python/gray-scott shows how to use Goopax from Python. The GPU kernel is written in C++ with Goopax (gray-scott.cpp) and compiled into a small shared library when the examples are built. The Python script gray-scott.py loads this library with ctypes and does everything else: parameters, initial conditions, the time loop and the display. Only the Python standard library is needed, including tkinter for the window.
 
-After building the examples, run
+Building the examples puts the library (gray-scott.so, or gray-scott.dll on Windows) and a copy of gray-scott.py into the build directory, next to the other example programs (with Visual Studio or Xcode in build/Release). Run it there:
 
-    python3 src/python/gray-scott/gray-scott.py
+    cd build
+    python3 gray-scott.py
 
-This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. If the library is somewhere else than in build/python/gray-scott/, give its path with --library.
+This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options. The script loads the library from its own directory; another path can be given with --library.
 
 The window needs tkinter with Tk 8.6 or newer. On some Linux systems, tkinter is a separate package (e.g. python3-tk). On macOS, the system Python (/usr/bin/python3) uses the outdated system Tk 8.5, which only shows a black window. Use Python from python.org, or from Homebrew together with python-tk (brew install python python-tk).
