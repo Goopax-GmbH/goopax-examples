@@ -3,18 +3,22 @@
 Gray-Scott reaction-diffusion: Python drives, Goopax computes.
 
 There is no Python frontend for Goopax. This example shows how to combine the two anyway:
-the GPU kernel is written in C++ with Goopax, and everything around it (parameters, initial
-conditions, the time loop, colouring and image output) is written in Python.
+the GPU kernel is written in C++ with Goopax (gray_scott.cpp), and everything around it
+(parameters, initial conditions, the time loop, colouring and image output) is written in Python.
 
-The C++ source is embedded in this file as a string. On the first run it is compiled into a
-small shared library with CMake, which finds Goopax in the same way as the other example
-programs. The library is cached, so later runs start immediately. Python then loads it with
+gray_scott.cpp is compiled into a small shared library with a C interface. Python loads it with
 ctypes, which is part of the Python standard library. No other Python packages are needed.
+
+The library is taken from the first of these places:
+1. the file given with --library,
+2. the normal examples build (build/python/gray-scott/ in the examples directory), if it is
+   up to date with the source files,
+3. otherwise, this script builds it itself with CMake from this directory, and caches it.
 
 The Gray-Scott model describes two chemicals U and V that diffuse and react (U + 2V -> 3V).
 Depending on the feed rate F and the kill rate k, it forms coral-like growth, dividing cells,
-labyrinths or patterns of holes. This program simulates four such parameter sets side by side and
-writes the result to a PNG file.
+labyrinths or patterns of holes. This program simulates four such parameter sets side by side
+and writes the result to a PNG file.
 
 Requirements: Python 3.8 or newer, CMake, a C++ compiler and Goopax.
 
@@ -45,240 +49,12 @@ import zlib
 from pathlib import Path
 
 # ----------------------------------------------------------------------------------------------
-# C++ part: the Goopax kernel and a small C interface that Python can call through ctypes.
+# Building and loading the C++ part (gray_scott.cpp)
 # ----------------------------------------------------------------------------------------------
 
-CPP_SOURCE = r"""
-#include <goopax>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
-
-#if defined(_WIN32)
-#define EXPORT extern "C" __declspec(dllexport)
-#else
-#define EXPORT extern "C" __attribute__((visibility("default")))
-#endif
-
-using namespace goopax;
-
-namespace
-{
-std::string last_error;
-
-std::vector<goopax_device>& all_devices()
-{
-    static std::vector<goopax_device> list = devices(env_ALL);
-    return list;
-}
-
-struct gray_scott
-{
-    goopax_device device;
-    unsigned int width;
-    unsigned int height;
-
-    // Concentrations of U and V. Two copies each, the kernel reads one and writes the other.
-    buffer<float> u, v, u_new, v_new;
-
-    kernel<void(const buffer<float>& u,
-                const buffer<float>& v,
-                buffer<float>& u_new,
-                buffer<float>& v_new,
-                float diff_u,
-                float diff_v,
-                float feed,
-                float kill)>
-        step;
-
-    gray_scott(goopax_device device_, unsigned int width_, unsigned int height_)
-        : device(device_)
-        , width(width_)
-        , height(height_)
-        , u(device, width_ * height_)
-        , v(device, width_ * height_)
-        , u_new(device, width_ * height_)
-        , v_new(device, width_ * height_)
-    {
-        // The grid size is a compile-time constant of the kernel.
-        const unsigned int W = width;
-        const unsigned int H = height;
-
-        step.assign(device,
-                    [W, H](const resource<float>& u,
-                           const resource<float>& v,
-                           resource<float>& u_new,
-                           resource<float>& v_new,
-                           gpu_float diff_u,
-                           gpu_float diff_v,
-                           gpu_float feed,
-                           gpu_float kill) {
-                        gpu_for_global(0, W * H, [&](gpu_uint k) // Parallel loop over all grid cells
-                                       {
-                                           gpu_uint x = k % W;
-                                           gpu_uint y = k / W;
-
-                                           // Neighbour coordinates with periodic boundaries.
-                                           gpu_uint xm = (x + (W - 1)) % W;
-                                           gpu_uint xp = (x + 1) % W;
-                                           gpu_uint ym = ((y + (H - 1)) % H) * W;
-                                           gpu_uint yp = ((y + 1) % H) * W;
-                                           gpu_uint y0 = y * W;
-
-                                           // 9-point Laplace operator: weight 0.2 for direct
-                                           // neighbours, 0.05 for diagonal neighbours, -1 for the
-                                           // cell itself.
-                                           auto laplace = [&](const resource<float>& f) -> gpu_float {
-                                               return 0.2f * (f[y0 + xm] + f[y0 + xp] + f[ym + x] + f[yp + x])
-                                                      + 0.05f * (f[ym + xm] + f[ym + xp] + f[yp + xm] + f[yp + xp])
-                                                      - f[k];
-                                           };
-
-                                           gpu_float uu = u[k];
-                                           gpu_float vv = v[k];
-                                           gpu_float reaction = uu * vv * vv; // U + 2V -> 3V
-
-                                           u_new[k] = uu + diff_u * laplace(u) - reaction + feed * (1.f - uu);
-                                           v_new[k] = vv + diff_v * laplace(v) + reaction - (feed + kill) * vv;
-                                       });
-                    });
-    }
-
-    void run(unsigned int steps, float diff_u, float diff_v, float feed, float kill)
-    {
-        // Kernel calls are asynchronous. They are queued on the device and executed in order.
-        for (unsigned int s = 0; s < steps; ++s)
-        {
-            step(u, v, u_new, v_new, diff_u, diff_v, feed, kill);
-            std::swap(u, u_new);
-            std::swap(v, v_new);
-        }
-        device.wait_all();
-    }
-};
-
-// Calls func and converts C++ exceptions into an error code, as exceptions must not
-// propagate into Python.
-template<class F>
-int guarded(F func)
-{
-    try
-    {
-        func();
-        return 0;
-    }
-    catch (const std::exception& e)
-    {
-        last_error = e.what();
-    }
-    catch (...)
-    {
-        last_error = "unknown error";
-    }
-    return -1;
-}
-}
-
-EXPORT const char* gs_last_error()
-{
-    return last_error.c_str();
-}
-
-EXPORT int gs_device_count()
-{
-    int count = -1;
-    guarded([&]() { count = static_cast<int>(all_devices().size()); });
-    return count;
-}
-
-EXPORT const char* gs_device_name(int index)
-{
-    const char* name = "";
-    guarded([&]() { name = all_devices().at(index).name(); });
-    return name;
-}
-
-// device_index < 0 selects the default device.
-EXPORT void* gs_create(int device_index, unsigned int width, unsigned int height)
-{
-    gray_scott* sim = nullptr;
-    guarded([&]() {
-        goopax_device device = (device_index < 0) ? default_device(env_ALL) : all_devices().at(device_index);
-        sim = new gray_scott(device, width, height);
-    });
-    return sim;
-}
-
-EXPORT void gs_destroy(void* sim)
-{
-    delete static_cast<gray_scott*>(sim);
-}
-
-EXPORT const char* gs_get_device_name(void* sim)
-{
-    return static_cast<gray_scott*>(sim)->device.name();
-}
-
-EXPORT int gs_set_state(void* sim, const float* u, const float* v)
-{
-    return guarded([&]() {
-        auto& s = *static_cast<gray_scott*>(sim);
-        s.u.copy_from_host(u);
-        s.v.copy_from_host(v);
-    });
-}
-
-EXPORT int gs_get_state(void* sim, float* u, float* v)
-{
-    return guarded([&]() {
-        auto& s = *static_cast<gray_scott*>(sim);
-        s.u.copy_to_host(u);
-        s.v.copy_to_host(v);
-    });
-}
-
-EXPORT int gs_run(void* sim, unsigned int steps, float diff_u, float diff_v, float feed, float kill)
-{
-    return guarded([&]() { static_cast<gray_scott*>(sim)->run(steps, diff_u, diff_v, feed, kill); });
-}
-"""
-
-# CMake project used to build the C++ part. It finds Goopax exactly like the other examples.
-CMAKE_SOURCE = r"""
-cmake_minimum_required(VERSION 3.15...4.1)
-project(goopax_python_gray_scott LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_VISIBILITY_PRESET hidden)
-if (MSVC)
-  add_compile_options(/bigobj /Zc:__cplusplus)
-endif()
-
-find_package(goopax REQUIRED PATHS ${GOOPAX_SEARCH_PATHS})
-
-add_library(gray_scott MODULE gray_scott.cpp)
-target_link_libraries(gray_scott goopax::goopax)
-
-# Put the library into a fixed directory, also with multi-config generators like Visual Studio.
-set_target_properties(gray_scott PROPERTIES
-  PREFIX ""
-  LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>"
-  RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/lib>")
-
-if (WIN32)
-  # On Windows, the Goopax DLL must be next to our DLL.
-  add_custom_command(TARGET gray_scott POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${goopax_DIR}/../../../lib/libgoopax64.dll"
-    "$<TARGET_FILE_DIR:gray_scott>")
-endif()
-"""
-
-
-def library_suffix():
-    # CMake names MODULE libraries .so on Linux and macOS, and .dll on Windows.
-    return ".dll" if sys.platform == "win32" else ".so"
+SOURCE_DIR = Path(__file__).resolve().parent
+SOURCE_FILES = ["gray_scott.cpp", "CMakeLists.txt"]
+LIBRARY_NAME = "gray_scott" + (".dll" if sys.platform == "win32" else ".so")
 
 
 def cache_directory():
@@ -289,38 +65,35 @@ def cache_directory():
     return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "goopax-python"
 
 
-def build_library(rebuild=False):
-    """Compiles the C++ part, unless an up-to-date build is already in the cache."""
-    search_paths = []
-    if "goopax_DIR" in os.environ:
-        search_paths.append(os.environ["goopax_DIR"])
-    # Location of the Goopax package, if this file is in goopax-x.y.z/examples/src/python
-    parents = Path(__file__).resolve().parents
-    if len(parents) > 3:
-        search_paths.append(str(parents[3]))
+def examples_build_library():
+    """Returns the library from the normal examples build, if it exists and is up to date."""
+    library = SOURCE_DIR.parents[2] / "build" / "python" / "gray-scott" / LIBRARY_NAME
+    if not library.exists():
+        return None
+    newest_source = max((SOURCE_DIR / f).stat().st_mtime for f in SOURCE_FILES)
+    if library.stat().st_mtime < newest_source:
+        print("Ignoring " + str(library) + ", because it is older than the source files.")
+        return None
+    return library
 
-    key = hashlib.sha256(
-        (CPP_SOURCE + CMAKE_SOURCE + platform.platform() + ";".join(search_paths)
-         + os.environ.get("GOOPAX_LICENSE_PATH", "")).encode()
-    ).hexdigest()[:16]
-    build_dir = cache_directory() / ("gray-scott-" + key)
-    library = build_dir / "build" / "lib" / ("gray_scott" + library_suffix())
+
+def build_library(rebuild=False):
+    """Builds the library with CMake, unless an up-to-date build is already in the cache."""
+    # The cache key covers everything that affects the result.
+    key = hashlib.sha256()
+    for f in SOURCE_FILES:
+        key.update((SOURCE_DIR / f).read_bytes())
+    for value in (platform.platform(), os.environ.get("goopax_DIR", ""), os.environ.get("GOOPAX_LICENSE_PATH", "")):
+        key.update(value.encode() + b"\0")
+    build_dir = cache_directory() / ("gray-scott-" + key.hexdigest()[:16])
+    library = build_dir / LIBRARY_NAME
     if library.exists() and not rebuild:
         return library
 
     print("Compiling the Goopax kernel library. The result is cached for later runs.")
-    build_dir.mkdir(parents=True, exist_ok=True)
-    (build_dir / "gray_scott.cpp").write_text(CPP_SOURCE)
-    (build_dir / "CMakeLists.txt").write_text(CMAKE_SOURCE)
     commands = [
-        [
-            "cmake",
-            "-S", str(build_dir),
-            "-B", str(build_dir / "build"),
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DGOOPAX_SEARCH_PATHS=" + ";".join(p.replace("\\", "/") for p in search_paths),
-        ],
-        ["cmake", "--build", str(build_dir / "build"), "--config", "Release"],
+        ["cmake", "-S", str(SOURCE_DIR), "-B", str(build_dir), "-DCMAKE_BUILD_TYPE=Release"],
+        ["cmake", "--build", str(build_dir), "--config", "Release"],
     ]
     for command in commands:
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -330,6 +103,16 @@ def build_library(rebuild=False):
     if not library.exists():
         sys.exit("Build succeeded, but " + str(library) + " was not created.")
     return library
+
+
+def find_library(args):
+    if args.library:
+        return Path(args.library).resolve()
+    if not args.rebuild:
+        library = examples_build_library()
+        if library:
+            return library
+    return build_library(args.rebuild)
 
 
 def load_library(path):
@@ -489,9 +272,10 @@ def main():
     parser.add_argument("--seed", type=int, default=1, help="random seed for the initial state")
     parser.add_argument("--output", default="gray-scott.png", help="output file (default gray-scott.png)")
     parser.add_argument("--rebuild", action="store_true", help="compile the C++ part again, e.g. after adding a licence")
+    parser.add_argument("--library", help="use this gray_scott library instead of searching or building it")
     args = parser.parse_args()
 
-    lib = load_library(build_library(args.rebuild))
+    lib = load_library(find_library(args))
 
     if args.list_devices:
         count = lib.gs_device_count()
