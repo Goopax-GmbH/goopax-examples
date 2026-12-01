@@ -198,6 +198,7 @@ add(cl-interop-2 OpenCL::OpenCL)
 add_subdirectory(cosmology)
 if (NOT IOS AND NOT ANDROID)
   add_subdirectory(python/gray-scott)
+  add_subdirectory(python/gray-scott-pybind11)
 endif()
 
 if (TARGET mandelbrot)

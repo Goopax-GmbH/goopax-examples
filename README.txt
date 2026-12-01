@@ -69,3 +69,21 @@ Building the examples puts the library (gray-scott.so, or gray-scott.dll on Wind
 This shows the simulation live in a window. Click into the window to add new spots, press 1 to 4 to choose another pattern, r to restart, space to pause and q to quit. With --png, the script instead writes an overview of all four patterns to gray-scott.png. Run it with --help to see the options.
 
 The window needs tkinter with Tk 8.6 or newer. On some Linux systems, tkinter is a separate package (e.g. python3-tk). On macOS, the system Python (/usr/bin/python3) uses the outdated system Tk 8.5, which only shows a black window. Use Python from python.org, or from Homebrew together with python-tk (brew install python python-tk).
+
+Python Example with pybind11
+----------------------------
+The directory src/python/gray-scott-pybind11 contains the same simulation, but the C++ part is a real Python module made with pybind11 (https://github.com/pybind/pybind11). Instead of C functions that Python calls with ctypes, gray-scott-pybind11.cpp contains a C++ class GrayScott, which Python uses like a normal Python class, with a constructor, methods and properties. C++ exceptions become Python exceptions, and C++ containers are converted to Python lists automatically:
+
+    import gray_scott
+    sim = gray_scott.GrayScott(256, 256)
+    sim.feed, sim.kill = 0.029, 0.057
+    sim.seed(128, 128, 6)
+    sim.run(1000)
+    u, v = sim.get_state()
+
+pybind11 is only needed for building. Install it, for example, with "pip install pybind11", "sudo apt install pybind11-dev" or "brew install pybind11". If CMake does not find it, this example is skipped. Building the examples then puts the module (gray_scott.cpython-<version>-<platform>.so, or .pyd on Windows) and a copy of gray-scott-pybind11.py into the build directory:
+
+    cd build
+    python3 gray-scott-pybind11.py
+
+The program is used in the same way as gray-scott.py. Unlike the ctypes library, the module only works with the Python version it was built for. CMake uses the first python3 it finds. To use another one, set it with -DPython_EXECUTABLE=/path/to/python3, for example ./build-all.sh -DPython_EXECUTABLE=/usr/local/bin/python3.
