@@ -25,10 +25,14 @@
 
 #include "radix_sort.hpp"
 
+#ifndef MULTIPOLE_ORDER
 #define MULTIPOLE_ORDER 4
+#endif
 static constexpr size_t multipole_alignment = 16;
+#ifndef HAVE_BFLOAT16
 #define HAVE_BFLOAT16 1
 #define HAVE_BFLOAT16_ARITHMETICS 1
+#endif
 
 #define CONSTANT_MASS 1
 #define COMPARISON_TESTS 0
@@ -469,7 +473,22 @@ struct Cosmos : public CosmosData<T>
     using gpu_force_multipole_bf16 = multipole<gpu_float, gpu_float, gpu_float, gpu_float, gpu_float>;
 #endif
 #else
-#error
+    // Higher orders: same type layout as for order 4.
+#if HAVE_BFLOAT16
+    using matter_multipole = multipole_t<MULTIPOLE_ORDER, T, Tbfloat16, 2>;
+    using force_multipole = multipole_t<MULTIPOLE_ORDER, T, Tbfloat16, 2>;
+    using gpu_force_multipole_f32 = multipole_t<MULTIPOLE_ORDER, gpu_float>;
+#if HAVE_BFLOAT16_ARITHMETICS
+    using gpu_force_multipole_bf16 = multipole_t<MULTIPOLE_ORDER, gpu_bfloat16>;
+#else
+    using gpu_force_multipole_bf16 = multipole_t<MULTIPOLE_ORDER, gpu_float>;
+#endif
+#else
+    using matter_multipole = multipole_t<MULTIPOLE_ORDER, T>;
+    using force_multipole = multipole_t<MULTIPOLE_ORDER, T>;
+    using gpu_force_multipole_f32 = multipole_t<MULTIPOLE_ORDER, gpu_float>;
+    using gpu_force_multipole_bf16 = multipole_t<MULTIPOLE_ORDER, gpu_float>;
+#endif
 #endif
     using gpu_matter_multipole = typename make_gpu<matter_multipole>::type;
     using gpu_force_multipole = typename make_gpu<force_multipole>::type;

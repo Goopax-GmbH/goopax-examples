@@ -115,7 +115,8 @@ void test()
             Fist += dist / dist.norm() / dist.squaredNorm();
         }
 
-        auto m2 = m.makelocal(shift);
+        auto m2 = M::zero();
+        m.makelocal(shift, &m2, &m2);
         // cout << "makelocal: " << m2 << endl;
 
         auto m3 = m2.shift_loc(shift2);
@@ -128,7 +129,7 @@ void test()
         // cout << "F=" << F << endl;
         cout << "ds=" << ds << ", P=" << P << ", Pist=" << Pist << ", err=" << (P - Pist) / abs(Pist) << ", F=" << F
              << ", Fist=" << Fist << ", err=" << (F - Fist).norm() / Fist.norm() << endl;
-        PLOT << ds << " " << (F - Fist).norm() / Fist.norm() << " " << std::abs((P - Pist) / abs(Pist)) << endl;
+        PLOT << ds << " " << (F - Fist).norm() / Fist.norm() << " " << abs((P - Pist) / abs(Pist)) << endl;
     }
 
     // M loc = m.makelocal({2.3, 0.8, -0.4});
@@ -569,11 +570,15 @@ int main(int argc, char** argv)
         // enable this to test the multipole implementation
         using T = debugtype<double>;
 
-        test<multipole<T>>();
-        test<multipole<T, T>>();
-        test<multipole<T, T, T>>();
-        test<multipole<T, T, T, T>>();
-        test<multipole<T, T, T, T, T>>();
+        test<multipole_t<0, T>>();
+        test<multipole_t<1, T>>();
+        test<multipole_t<2, T>>();
+        test<multipole_t<3, T>>();
+        test<multipole_t<4, T>>();
+        test<multipole_t<5, T>>();
+        test<multipole_t<6, T>>();
+        test<multipole_t<7, T>>();
+        test<multipole_t<8, T>>();
 
         return 0;
     }
